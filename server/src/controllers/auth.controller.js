@@ -1,6 +1,12 @@
-const { getEnv } = require('../config/env');
+const jwt = require('jsonwebtoken');
+const { getEnv, JWT_ALGORITHM } = require('../config/env');
 const { registerSchema, loginSchema } = require('../validators/auth.validator');
-const { registerEngineer, loginUser, listEngineers } = require('../services/auth.service');
+const {
+  registerEngineer,
+  loginUser,
+  listEngineers,
+  revokeUserTokens,
+} = require('../services/auth.service');
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -56,15 +62,30 @@ async function login(req, res, next) {
   }
 }
 
-function logout(_req, res) {
-  const { authCookieName } = getEnv();
-  res.clearCookie(authCookieName, getCookieOptions());
+async function logout(req, res, next) {
+  try {
+    const { authCookieName, jwtSecret } = getEnv();
+    const token = req.cookies && req.cookies[authCookieName];
 
-  return res.status(200).json({
-    success: true,
-    message: 'Logged out successfully',
-    data: {},
-  });
+    if (token && jwtSecret) {
+      try {
+        const payload = jwt.verify(token, jwtSecret, { algorithms: [JWT_ALGORITHM] });
+        await revokeUserTokens(payload.sub);
+      } catch {
+        // Expired or invalid tokens are already unusable; nothing to revoke.
+      }
+    }
+
+    res.clearCookie(authCookieName, getCookieOptions());
+
+    return res.status(200).json({
+      success: true,
+      message: 'Logged out successfully',
+      data: {},
+    });
+  } catch (err) {
+    return next(err);
+  }
 }
 
 function me(req, res) {

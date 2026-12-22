@@ -1,7 +1,10 @@
 const express = require('express');
 const cookieParser = require('cookie-parser');
+const helmet = require('helmet');
+const { getEnv } = require('./config/env');
 const { csrfProtection } = require('./middleware/csrf');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+const { apiLimiter } = require('./middleware/rateLimiter');
 const authRoutes = require('./routes/auth.routes');
 const userRoutes = require('./routes/user.routes');
 const incidentRoutes = require('./routes/incident.routes');
@@ -9,10 +12,26 @@ const statsRoutes = require('./routes/stats.routes');
 
 const app = express();
 
-app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.set('trust proxy', getEnv().trustProxy);
+
+app.use(
+  helmet({
+    frameguard: { action: 'deny' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    strictTransportSecurity: { maxAge: 31536000, includeSubDomains: true },
+  })
+);
 
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
+app.use('/api', apiLimiter);
 app.use(csrfProtection);
 
 app.get('/api/health', (_req, res) => {

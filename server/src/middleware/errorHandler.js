@@ -13,6 +13,21 @@ function notFoundHandler(_req, _res, next) {
   next(new AppError(404, 'Route not found'));
 }
 
+// Logs only structured, non-sensitive fields. Raw driver/Mongoose objects and
+// stack traces are withheld in production.
+function sanitizeError(err) {
+  const safe = {
+    name: err && err.name,
+    code: err && err.code,
+    statusCode: err && err.statusCode,
+    message: err && typeof err.message === 'string' ? err.message.slice(0, 500) : undefined,
+  };
+  if (process.env.NODE_ENV !== 'production' && err && err.stack) {
+    safe.stack = err.stack;
+  }
+  return safe;
+}
+
 function errorHandler(err, _req, res, _next) {
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({
@@ -42,10 +57,11 @@ function errorHandler(err, _req, res, _next) {
     });
   }
 
+  // Generic messages only: do not reflect internal paths or schema field names.
   if (err && err.name === 'CastError') {
     return res.status(400).json({
       success: false,
-      message: `Invalid ${err.path || 'ID'} format`,
+      message: 'Invalid resource identifier',
       errors: [],
     });
   }
@@ -63,19 +79,15 @@ function errorHandler(err, _req, res, _next) {
   }
 
   if (err && err.code === 11000) {
-    const fields = Object.keys(err.keyValue || {});
     return res.status(409).json({
       success: false,
-      message: 'Duplicate resource conflict',
-      errors: fields.map((field) => ({
-        field,
-        message: `${field} already exists`,
-      })),
+      message: 'Resource already exists',
+      errors: [],
     });
   }
 
   if (process.env.NODE_ENV !== 'test') {
-    console.error('Unhandled server error:', err);
+    console.error('Unhandled server error:', sanitizeError(err));
   }
 
   return res.status(500).json({

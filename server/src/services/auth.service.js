@@ -1,6 +1,6 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { getEnv } = require('../config/env');
+const { getEnv, JWT_ALGORITHM } = require('../config/env');
 const { User } = require('../models/User');
 const { AppError } = require('../middleware/errorHandler');
 
@@ -11,9 +11,23 @@ function signAuthToken(user) {
   if (!jwtSecret) {
     throw new AppError(500, 'JWT_SECRET is not configured');
   }
-  return jwt.sign({ sub: user._id.toString(), role: user.role }, jwtSecret, {
-    expiresIn: jwtExpiresIn,
-  });
+  return jwt.sign(
+    {
+      sub: user._id.toString(),
+      role: user.role,
+      tokenVersion: user.tokenVersion ?? 0,
+    },
+    jwtSecret,
+    {
+      algorithm: JWT_ALGORITHM,
+      expiresIn: jwtExpiresIn,
+    }
+  );
+}
+
+// Invalidates every JWT previously issued to this user.
+async function revokeUserTokens(userId) {
+  await User.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } });
 }
 
 async function registerEngineer({ name, email, password }) {
@@ -67,4 +81,5 @@ module.exports = {
   registerEngineer,
   loginUser,
   listEngineers,
+  revokeUserTokens,
 };

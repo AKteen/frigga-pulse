@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { getEnv } = require('../config/env');
+const { getEnv, JWT_ALGORITHM } = require('../config/env');
 const { User } = require('../models/User');
 const { AppError } = require('./errorHandler');
 
@@ -18,7 +18,7 @@ async function requireAuth(req, _res, next) {
 
     let payload;
     try {
-      payload = jwt.verify(token, jwtSecret);
+      payload = jwt.verify(token, jwtSecret, { algorithms: [JWT_ALGORITHM] });
     } catch {
       return next(new AppError(401, 'Invalid or expired authentication token'));
     }
@@ -26,6 +26,11 @@ async function requireAuth(req, _res, next) {
     const user = await User.findById(payload.sub);
     if (!user) {
       return next(new AppError(401, 'Authentication required'));
+    }
+
+    // Reject tokens issued before the user's last logout (server-side revocation).
+    if ((payload.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+      return next(new AppError(401, 'Invalid or expired authentication token'));
     }
 
     req.user = user;
