@@ -8,8 +8,9 @@ Pulse is an internal production-incident management platform for a single engine
 
 - **Authentication & Role-Based Access Control**
   - Engineer self-registration and login (`bcryptjs` password hashing).
-  - JWT stored in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` in production) — never `localStorage`.
-  - CSRF protection on mutating requests (`POST`, `PATCH`) validating `Origin` against `CLIENT_URL` and requiring `application/json` bodies.
+  - JWT stored in an `HttpOnly` cookie, never `localStorage` (`Secure; SameSite=None` in production, `SameSite=Lax` locally). Logout revokes the token on the server.
+  - CSRF protection on mutations: `Origin`/`Referer` must match `CLIENT_URL`, request bodies must be JSON, and production requires an `X-Requested-With` header.
+  - Rate limiting (10 login/register attempts per 15 minutes, 120 API requests per minute) and security headers via `helmet`.
   - Public registration always creates an `engineer` (client-supplied roles are stripped and ignored).
   - Idempotent admin seed script (`npm run seed:admin`).
   - Admin-only engineer directory (`GET /api/users`) for incident assignment.
@@ -37,7 +38,7 @@ Pulse is an internal production-incident management platform for a single engine
 - **Backend:** Node.js, Express (CommonJS), Mongoose, Zod, `jsonwebtoken`, `bcryptjs`, `cookie-parser`
 - **Database:** MongoDB Atlas (replica set for multi-document transactions)
 - **Testing:** Jest, Supertest, `mongodb-memory-server` (`MongoMemoryReplSet`)
-- **Deployment:** Vercel (frontend + `/api` rewrite), Render (backend), MongoDB Atlas (database)
+- **Deployment:** Vercel (frontend), Render (backend), MongoDB Atlas (database)
 
 ---
 
@@ -45,11 +46,11 @@ Pulse is an internal production-incident management platform for a single engine
 
 ```text
 React (Vite + React Router + Axios + Tailwind CSS)
-        │  Same-origin /api (Vite dev proxy locally; Vercel rewrite in prod)
+        │  /api (Vite proxy locally; cross-origin to Render with CORS in prod)
         │  JSON + HttpOnly JWT cookie
         ▼
 Node.js + Express (CommonJS)
-  ├── Middleware: csrfProtection (Origin + JSON), requireAuth, requireRole, errorHandler
+  ├── Middleware: helmet, CORS, rate limit, csrfProtection, requireAuth, requireRole, errorHandler
   ├── Routes & thin Controllers (Zod validation)
   └── Services: auth.service, incident.service (transactions + version checks), stats.service
         │  Mongoose
@@ -76,13 +77,13 @@ MongoDB Atlas (Replica Set)
 │   │   ├── utils/          # Date/duration formatters and error helpers
 │   │   ├── App.jsx
 │   │   └── main.jsx
-│   ├── vercel.json         # /api rewrite to Render + SPA fallback
+│   ├── vercel.json         # SPA fallback + security headers
 │   └── vite.config.js      # Local /api proxy to http://localhost:5000
 ├── server/
 │   ├── src/
 │   │   ├── config/         # env.js, db.js
 │   │   ├── controllers/    # auth.controller.js, incident.controller.js, stats.controller.js
-│   │   ├── middleware/     # auth.js, csrf.js, errorHandler.js
+│   │   ├── middleware/     # auth.js, csrf.js, errorHandler.js, rateLimiter.js
 │   │   ├── models/         # User.js, Incident.js, IncidentUpdate.js
 │   │   ├── routes/         # auth.routes.js, user.routes.js, incident.routes.js, stats.routes.js
 │   │   ├── scripts/        # seedAdmin.js (idempotent admin seeder)
@@ -117,7 +118,7 @@ All endpoints use the `/api` prefix and return `{ success, message, data }` (or 
 | `GET` | `/api/health` | Public | Health check |
 | `POST` | `/api/auth/register` | Public | Register an `engineer` and set auth cookie |
 | `POST` | `/api/auth/login` | Public | Log in and set auth cookie |
-| `POST` | `/api/auth/logout` | Public | Clear auth cookie |
+| `POST` | `/api/auth/logout` | Public | Revoke token and clear cookie |
 | `GET` | `/api/auth/me` | Authenticated | Return current user |
 | `GET` | `/api/users` | Admin | List engineers for assignment |
 | `GET` | `/api/incidents` | Authenticated | List, filter (`status`, `severity`, `service`, `assignee`, `search`), paginate (`page`, `limit`) |
@@ -149,6 +150,7 @@ PORT=5000
 MONGODB_URI=your_mongodb_atlas_connection_string
 JWT_SECRET=your_long_random_secret
 CLIENT_URL=http://localhost:5173
+TRUST_PROXY=0
 ADMIN_NAME=Admin
 ADMIN_EMAIL=admin@example.com
 ADMIN_PASSWORD=use_a_strong_local_secret
@@ -182,7 +184,7 @@ cd server
 npm test
 ```
 
-### Test Coverage Summary (4 suites, 24 tests)
+### Test Coverage Summary (4 suites)
 
 - `src/tests/auth.test.js`: engineer registration, duplicate email `409`, privilege escalation prevention (`role: 'admin'` ignored), login & `HttpOnly` cookie flags, wrong password `401`, missing/invalid token `401`, idempotent admin seeding, logout cookie clearing, CSRF foreign `Origin` `403` & non-JSON `400`, admin-only `GET /api/users`.
 - `src/tests/incidents.test.js`: auth guard, incident creation (`OPEN`, `version: 1`), required fields & severity enum validation, detail fetch, invalid ObjectId `400` & missing ID `404`, combined filters (`status`, `severity`, `service`, `assignee=me`, `search`), pagination & `limit <= 50`.
@@ -196,28 +198,68 @@ npm test
 1. **Backend on Render:**
    - Create a Web Service pointing to the `server/` root directory.
    - Build command: `npm install`, Start command: `npm start`.
-   - Set environment variables: `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL=https://your-app.vercel.app`, `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`.
+   - Set environment variables: `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET` (32+ characters), `CLIENT_URL=https://your-app.vercel.app` (no trailing slash), `TRUST_PROXY=1`, `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`.
    - Run `npm run seed:admin` once in the Render shell (or locally pointing at the production Atlas URI).
    - Verify `GET https://your-render-service.onrender.com/api/health`.
 2. **Frontend on Vercel:**
    - Set **Root Directory** to `client` (Vite preset, Build Command `npm run build`, Output Directory `dist`).
    - Add environment variable `VITE_API_URL=https://your-render-service.onrender.com` in Vercel (no trailing slash needed; `/api` is appended automatically).
-   - `client/vercel.json` handles SPA routing and sets security headers (`X-Frame-Options: DENY`, `nosniff`, `Strict-Transport-Security`, and `Content-Security-Policy`).
-   - Set `CLIENT_URL=https://your-app.vercel.app` (no trailing slash) and `TRUST_PROXY=1` on Render so CORS, CSRF origin checks, and `SameSite=None; Secure` `HttpOnly` cookies work between Vercel and Render.
-   - Generate `JWT_SECRET` with at least 32 random characters. The server refuses to start otherwise.
+   - `client/vercel.json` handles SPA routing and security headers.
 
-### Deployment Links & Screenshots
+## Live Demo
 
-- **Frontend URL:** *(add after deploying to Vercel)*
-- **Backend Health URL:** *(add after deploying to Render)*
-- **Screenshots / Demo:** *(add screenshots of Dashboard, Incident List, Incident Detail, and Timeline)*
+- **App:** https://frigga-pulse.vercel.app/
+- **API health:** https://frigga-pulse.onrender.com/api/health
+
+## Screenshots
+
+![Dashboard](docs/screenshots/dashboard.png)
+![Incident list](docs/screenshots/incident-list.png)
+![Incident detail](docs/screenshots/incident-detail.png)
+![Incident timeline](docs/screenshots/incident-timeline.png)
 
 ---
 
-## Tooling & Code0 Usage Notes
+## AI Development Experience
 
-- **Cursor:** Used for end-to-end architecture implementation, backend services, transactional workflow rules, frontend UI, and automated Jest/Supertest suites.
-- **Code0 (VS Code):** *(Record only real Code0 review/test sessions you actually run, including the prompt, what Code0 found, what you independently verified, and the outcome.)*
+**Cursor** built the application and applied the fixes. **Code0** (VS Code extension) was used for review and for one planned change.
+
+### 1. Architecture and schema review
+
+**Prompt**
+
+> can you take a look at the architecture and schemas in this repo? mainly the user, incident and incidentupdate models, app.js and the middleware/services/controllers/routes. check if the structure makes sense, if anything is missing or unnecessarily coupled, and whether the schemas properly support our workflow (status changes, reopening, version handling and timeline history). also look for any security issues with cookie auth, csrf/origin checks or admin seeding. point out actual issues with file names and line numbers. don't change anything yet, just review it.
+
+**Found:** missing rate limiting and security headers, `version` not auto-incremented, unstructured `previousValue`/`newValue`. Incident routes were not yet built.
+
+**Outcome:** rate limiting and `helmet` were added. Two suggestions were not adopted: a `pre('save')` version hook (it does not run on `findOneAndUpdate`) and reopening to `OPEN` (the design reopens to `INVESTIGATING`).
+
+### 2. Planned change: rate limiting and error sanitization
+
+**Prompt**
+
+> ok add rate limit point, helmet and make sure no API response exposes stack traces, database details or secrets. nothing else
+
+**Result:** Code0 produced a plan for approval, then created `rateLimiter.js`. The run stopped on the free-model daily limit and a Windows PowerShell error in the Code0 guard hook, so Cursor completed the work.
+
+### 3. Security review
+
+**Prompt**
+
+> check for security gaps in this repo
+
+**Found and fixed (using Cursor):**
+
+- Real database credentials in `server/.env.example` (replaced with placeholders)
+- No rate limiting, no password length cap, no security headers
+- CSRF check passing when `Origin` and `Referer` were both missing
+- Error responses exposing schema field names
+- No token revocation, algorithm allowlist or secret length check
+
+**Kept by design:** open registration, so reviewers can try the app.
+
+![Security review prompt](docs/screenshots/code0-security-prompt.png)
+![Security review findings, credentials redacted](docs/screenshots/code0-security-findings.png)
 
 ---
 
@@ -225,3 +267,5 @@ npm test
 
 - Render's free tier spins down after inactivity, so the first request after idle may take 30–60 seconds to wake up.
 - Optimistic concurrency 404 vs 409 classification checks existence inside the transaction; if incident deletion is added in the future, tombstone/soft-delete semantics should be considered.
+- Registration is open for demo purposes. Use dummy data only.
+- The login cookie is cross-site (Vercel to Render), so browsers that block third-party cookies may not keep you signed in.
