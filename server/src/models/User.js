@@ -30,12 +30,19 @@ const userSchema = new mongoose.Schema(
       default: 'engineer',
       required: true,
     },
+    // Incremented on logout to invalidate previously issued JWTs server-side.
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      required: true,
+    },
   },
   {
     timestamps: true,
     toJSON: {
       transform(_doc, ret) {
         delete ret.passwordHash;
+        delete ret.tokenVersion;
         delete ret.__v;
         return ret;
       },
@@ -43,6 +50,7 @@ const userSchema = new mongoose.Schema(
     toObject: {
       transform(_doc, ret) {
         delete ret.passwordHash;
+        delete ret.tokenVersion;
         delete ret.__v;
         return ret;
       },

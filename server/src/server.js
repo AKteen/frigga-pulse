@@ -9,6 +9,10 @@ async function start() {
     throw new Error('JWT_SECRET environment variable is required');
   }
 
+  if (jwtSecret.length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters long');
+  }
+
   await connectDB(mongodbUri);
   console.log('Connected to MongoDB');
 

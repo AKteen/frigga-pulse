@@ -247,3 +247,142 @@ describe('Phase 1 — Authentication, Logout, CSRF, Users, and Admin Seed', () =
     expect(adminRes.body.data.users[0].role).toBe('engineer');
   });
 });
+
+describe('Security hardening (Code0 remediation)', () => {
+  const jwt = require('jsonwebtoken');
+
+  function makeRes() {
+    const res = {};
+    res.status = jest.fn().mockReturnValue(res);
+    res.json = jest.fn().mockReturnValue(res);
+    return res;
+  }
+
+  test('rejects login passwords longer than 128 characters with 400', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', VALID_ORIGIN)
+      .send({ email: 'long@example.com', password: 'x'.repeat(129) });
+
+    expect(res.status).toBe(400);
+    expect(res.body.success).toBe(false);
+  });
+
+  test('omits X-Powered-By and sets clickjacking and MIME-sniffing headers', async () => {
+    const res = await request(app).get('/api/health');
+
+    expect(res.headers['x-powered-by']).toBeUndefined();
+    expect(res.headers['x-frame-options']).toBe('DENY');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+  });
+
+  test('logout revokes a previously issued token server-side and never exposes tokenVersion', async () => {
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .set('Origin', VALID_ORIGIN)
+      .send({ name: 'Revoke Me', email: 'revoke@example.com', password: 'password123' });
+
+    expect(reg.body.data.user.tokenVersion).toBeUndefined();
+
+    const cookie = reg.headers['set-cookie'][0].split(';')[0];
+
+    const before = await request(app).get('/api/auth/me').set('Cookie', [cookie]);
+    expect(before.status).toBe(200);
+
+    const logoutRes = await request(app)
+      .post('/api/auth/logout')
+      .set('Origin', VALID_ORIGIN)
+      .set('Cookie', [cookie]);
+    expect(logoutRes.status).toBe(200);
+
+    const replay = await request(app).get('/api/auth/me').set('Cookie', [cookie]);
+    expect(replay.status).toBe(401);
+  });
+
+  test('rejects JWTs signed with an algorithm other than HS256', async () => {
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .set('Origin', VALID_ORIGIN)
+      .send({ name: 'Algo Test', email: 'algo@example.com', password: 'password123' });
+
+    const forged = jwt.sign(
+      { sub: reg.body.data.user._id, role: 'engineer', tokenVersion: 0 },
+      process.env.JWT_SECRET,
+      { algorithm: 'HS512' }
+    );
+
+    const res = await request(app).get('/api/auth/me').set('Cookie', [`pulse_token=${forged}`]);
+    expect(res.status).toBe(401);
+  });
+
+  test('maps CastError and duplicate-key errors to generic messages without field names', () => {
+    const { errorHandler } = require('../middleware/errorHandler');
+
+    const castRes = makeRes();
+    errorHandler({ name: 'CastError', path: '_id', message: 'Cast to ObjectId failed' }, {}, castRes, () => {});
+    expect(castRes.status).toHaveBeenCalledWith(400);
+    expect(castRes.json.mock.calls[0][0].message).toBe('Invalid resource identifier');
+
+    const dupRes = makeRes();
+    errorHandler({ code: 11000, keyValue: { secretField: 'x' } }, {}, dupRes, () => {});
+    expect(dupRes.status).toHaveBeenCalledWith(409);
+    const body = dupRes.json.mock.calls[0][0];
+    expect(body.message).toBe('Resource already exists');
+    expect(JSON.stringify(body)).not.toContain('secretField');
+  });
+
+  describe('CSRF protections in production mode', () => {
+    const originalEnv = process.env.NODE_ENV;
+    const credentials = { email: 'csrf@example.com', password: 'password123' };
+
+    beforeEach(() => {
+      process.env.NODE_ENV = 'production';
+    });
+
+    afterEach(() => {
+      process.env.NODE_ENV = originalEnv;
+    });
+
+    test('rejects mutations that carry neither Origin nor Referer', async () => {
+      const res = await request(app)
+        .post('/api/auth/login')
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .send(credentials);
+
+      expect(res.status).toBe(403);
+    });
+
+    test('rejects mutations missing the X-Requested-With header', async () => {
+      const res = await request(app)
+        .post('/api/auth/login')
+        .set('Origin', VALID_ORIGIN)
+        .send(credentials);
+
+      expect(res.status).toBe(403);
+    });
+
+    test('rejects bodies whose Content-Type only loosely contains application/json', async () => {
+      const res = await request(app)
+        .post('/api/auth/login')
+        .set('Origin', VALID_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('Content-Type', 'application/jsonx')
+        .send('{}');
+
+      expect(res.status).toBe(400);
+    });
+
+    test('accepts a well-formed JSON mutation with Origin and CSRF header', async () => {
+      const res = await request(app)
+        .post('/api/auth/login')
+        .set('Origin', VALID_ORIGIN)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('Content-Type', 'application/json; charset=utf-8')
+        .send(JSON.stringify(credentials));
+
+      expect(res.status).not.toBe(403);
+      expect(res.status).not.toBe(400);
+    });
+  });
+});
