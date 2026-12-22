@@ -29,6 +29,23 @@ app.use(
   })
 );
 
+// Strict CORS allowlist for cross-origin Vercel -> Render requests with credentials
+app.use((req, res, next) => {
+  const { clientUrl } = getEnv();
+  const origin = req.headers.origin;
+  if (origin && origin.replace(/\/+$/, '') === clientUrl) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-Requested-With');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+  }
+  return next();
+});
+
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 app.use('/api', apiLimiter);

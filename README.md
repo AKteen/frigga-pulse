@@ -200,10 +200,10 @@ npm test
    - Run `npm run seed:admin` once in the Render shell (or locally pointing at the production Atlas URI).
    - Verify `GET https://your-render-service.onrender.com/api/health`.
 2. **Frontend on Vercel:**
-   - Update `client/vercel.json` so `/api/:path*` rewrites to your actual Render service URL. **Do not deploy while the `your-render-service.onrender.com` placeholder is present**, because `/api` requests (including login credentials) would be sent to that host.
-   - `client/vercel.json` also sets security headers (`X-Frame-Options: DENY`, `nosniff`, `Strict-Transport-Security`, a `Content-Security-Policy` allowing Google Fonts, and `frame-ancestors 'none'`). Keep these when editing the file.
-   - Deploy `client/` on Vercel (Vite preset). Because the browser calls same-origin `/api`, `HttpOnly` `SameSite=Lax` cookies work without cross-site cookie issues.
-   - Set `TRUST_PROXY=1` on Render (one proxy hop). Leave it at `0` when running the API directly without a proxy. Production defaults to `1` when unset.
+   - Set **Root Directory** to `client` (Vite preset, Build Command `npm run build`, Output Directory `dist`).
+   - Add environment variable `VITE_API_URL=https://your-render-service.onrender.com` in Vercel (no trailing slash needed; `/api` is appended automatically).
+   - `client/vercel.json` handles SPA routing and sets security headers (`X-Frame-Options: DENY`, `nosniff`, `Strict-Transport-Security`, and `Content-Security-Policy`).
+   - Set `CLIENT_URL=https://your-app.vercel.app` (no trailing slash) and `TRUST_PROXY=1` on Render so CORS, CSRF origin checks, and `SameSite=None; Secure` `HttpOnly` cookies work between Vercel and Render.
    - Generate `JWT_SECRET` with at least 32 random characters. The server refuses to start otherwise.
 
 ### Deployment Links & Screenshots

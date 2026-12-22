@@ -12,10 +12,11 @@ const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 function getCookieOptions() {
   const { nodeEnv } = getEnv();
+  const isProd = nodeEnv === 'production';
   return {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: nodeEnv === 'production',
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
     path: '/',
   };
 }
