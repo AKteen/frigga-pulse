@@ -75,12 +75,9 @@ export default function AppLayout() {
             alt="Pulse"
             className="h-9 w-9 rounded-xl object-cover shadow-sm"
           />
-          <div className="flex flex-col">
-            <span className="text-[15px] font-semibold leading-tight text-[#E8EAED]">
-              Pulse
-            </span>
-            <span className="text-[11px] text-[#9AA0A6]">Incident Console</span>
-          </div>
+          <span className="text-base font-semibold leading-tight text-[#E8EAED]">
+            Pulse
+          </span>
         </Link>
         {onNavigate && (
           <button
@@ -262,13 +259,6 @@ export default function AppLayout() {
             >
               <Icon name="search" size={16} />
               Browse Incidents
-            </Link>
-            <Link
-              to="/incidents/new"
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#1A73E8] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#1B66C9]"
-            >
-              <Icon name="add" size={16} />
-              <span className="hidden sm:inline">New Incident</span>
             </Link>
           </div>
         </header>
