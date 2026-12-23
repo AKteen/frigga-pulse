@@ -70,13 +70,14 @@ MongoDB Atlas (Replica Set)
 ├── client/
 │   ├── src/
 │   │   ├── api/            # Axios instance and incident/stats API helpers
-│   │   ├── components/     # AppLayout, SeverityBadge, StatusBadge, UpdateTypeBadge
+│   │   ├── components/     # AppLayout, Badges, Icon, IncidentTimeline
 │   │   ├── context/        # AuthContext (session hydration via GET /api/auth/me)
 │   │   ├── pages/          # Login, Register, Dashboard, IncidentList, CreateIncident, IncidentDetail
 │   │   ├── routes/         # ProtectedRoute
 │   │   ├── utils/          # Date/duration formatters and error helpers
 │   │   ├── App.jsx
 │   │   └── main.jsx
+│   ├── .env.example
 │   ├── vercel.json         # SPA fallback + security headers
 │   └── vite.config.js      # Local /api proxy to http://localhost:5000
 ├── server/
@@ -96,6 +97,7 @@ MongoDB Atlas (Replica Set)
 │   ├── jest.config.js
 │   └── package.json
 ├── .gitignore
+├── render.yaml
 └── README.md
 ```
 
